@@ -1,0 +1,11 @@
+# Synced from Colab shein-f4 runtime (Phase 0 exact lock; torch CPU/CUDA auto-resolved by target platform)
+polars==1.35.2
+pyarrow==23.0.1
+lightgbm==4.6.0
+catboost==1.2.10
+xgboost==3.4.1
+torch>=2.4.0
+scikit-learn==1.6.1
+scipy==1.16.3
+pyyaml==6.0.3
+matplotlib==3.10.0

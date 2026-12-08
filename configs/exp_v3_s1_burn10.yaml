@@ -1,0 +1,97 @@
+# Stage V3-1 受控消融配置（11 分位数右尾网格 + V10_KKT + burnin=10d）
+project:
+  name: shein-f4-eta-v3-s1-burn10
+  seed: 2026
+  device: auto
+
+paths:
+  colab_work_dir: /content/work_f4
+  drive_mount_root: /content/drive/MyDrive
+  drive_checkpoint_dir: /content/drive/MyDrive/shein_f4_checkpoints
+  train_filename: train_202608_0920.csv
+  test_filename: test_202609.csv
+  score_script: tools/score.py
+  drive_raw_candidates:
+    - /content/drive/MyDrive/shein/F4_包裹何时到_资料包/data
+    - /content/drive/MyDrive/shein/data
+    - /content/drive/MyDrive/shein_f4/data
+    - /content/drive/MyDrive/data
+  local_raw_candidates:
+    - ./data
+    - ./F4_包裹何时到_资料包/data
+  raw_data_dir: raw_data
+  artifacts_dir: artifacts/v3_s1_burn10
+  models_dir: artifacts/v3_s1_burn10/models
+  submissions_dir: submissions/v3_s1_burn10
+  figures_dir: report/figures/v3_s1_burn10
+
+data_contract:
+  expected_train_rows: 5267074
+  expected_train_cols: 67
+  expected_test_rows: 911415
+  expected_test_cols: 23
+  id_col: pkg_no
+  group_col: lgs_company_nm
+  pay_time_col: pay_time
+  issue_time_col: issue_time
+  sign_time_col: sign_time
+  target_col: y_total_hours
+  max_pred_hours: 2160.0
+
+metric:
+  ontime_target: 0.90
+  severe_hours: 24.0
+  severe_limit: 0.03
+  penalty_weight_per_pct: 5.0
+
+splits:
+  mature_cdf_start: "2026-08-01 00:00:00"
+  mature_cdf_end: "2026-08-18 23:59:59"
+  val_clean:
+    cutoff: "2026-09-03 00:00:00"
+    val_start: "2026-09-03 00:00:00"
+    val_end: "2026-09-11 23:59:59"
+  val_main:
+    cutoff: "2026-09-12 00:00:00"
+    val_start: "2026-09-12 00:00:00"
+    val_end: "2026-09-20 23:59:59"
+  full_train_cutoff: "2026-09-21 00:00:00"
+
+ipcw:
+  enabled: true
+  min_obs_prob: 0.80
+  prob_clip_min: 0.25
+  max_weight: 3.0
+
+models:
+  enable_lgb: true
+  enable_catboost: true
+  enable_xgboost: true
+  enable_nn_plr: true
+  quantiles: [0.90, 0.97, 0.98]
+
+calibration:
+  z_score: 3.0
+  min_carrier_samples_for_envelope: 2000
+  max_target_ontime: 0.945
+  min_target_severe: 0.012
+  min_ontime_margin: 0.015
+  min_severe_margin: 0.010
+  min_rem_hours: 1.0
+  baseline_method: v9
+  ablation_methods: [v9, v10_kkt]
+  carrier_drift_limit_pct: 15.0
+
+opt_v2:
+  families: [xgb, xgb_log]
+  seeds: [2026]
+  min_obs_prob: 0.96
+  use_ipcw: false
+  blend_strategy: pinball
+  causal_snapshot_every: 1w
+  drop_anomalous_dates: ["2026-08-31"]
+  time_decay_half_life_days: null
+  train_outlier_cap_hours: null
+  min_history_burnin_days: 10
+  use_v3_quantile_grid: true
+  spatial_cache_subdir: /content/work_f4/artifacts/spatial_oof_v2

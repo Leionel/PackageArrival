@@ -1,0 +1,202 @@
+project:
+  name: shein-f4-eta-extension
+  seed: 2026
+  device: auto
+paths:
+  colab_work_dir: /content/work_f4_ext
+  drive_mount_root: /content/drive/MyDrive
+  drive_checkpoint_dir: /content/drive/MyDrive/shein_f4_ext_checkpoints
+  train_filename: train_202608_0920.csv
+  test_filename: test_202609.csv
+  score_script: tools/score.py
+  drive_raw_candidates:
+  - /content/drive/MyDrive/shein/extension/data
+  - /content/drive/MyDrive/shein/F4_包裹何时到_资料包/data
+  local_raw_candidates:
+  - ./data_extension
+  - ./data
+  - ./F4_包裹何时到_资料包/data
+  raw_data_dir: raw_data
+  artifacts_dir: artifacts/extension
+  models_dir: artifacts/extension/models
+  submissions_dir: submissions/extension
+  figures_dir: report/figures/extension
+data_contract:
+  expected_train_rows: 5267074
+  expected_train_cols: 67
+  expected_test_rows: 911415
+  expected_test_cols: 23
+  id_col: pkg_no
+  group_col: lgs_company_nm
+  pay_time_col: pay_time
+  issue_time_col: issue_time
+  sign_time_col: sign_time
+  target_col: y_total_hours
+  max_pred_hours: 2160.0
+metric:
+  ontime_target: 0.9
+  severe_hours: 24.0
+  severe_limit: 0.03
+  penalty_weight_per_pct: 5.0
+splits:
+  mature_cdf_start: '2026-08-01 00:00:00'
+  mature_cdf_end: '2026-08-18 23:59:59'
+  val_clean:
+    cutoff: '2026-09-03 00:00:00'
+    val_start: '2026-09-03 00:00:00'
+    val_end: '2026-09-11 23:59:59'
+  val_main:
+    cutoff: '2026-09-12 00:00:00'
+    val_start: '2026-09-12 00:00:00'
+    val_end: '2026-09-20 23:59:59'
+  full_train_cutoff: '2026-09-21 00:00:00'
+ipcw:
+  enabled: true
+  min_obs_prob: 0.96
+  prob_clip_min: 0.25
+  max_weight: 3.0
+models:
+  enable_lgb: true
+  enable_catboost: true
+  enable_xgboost: true
+  enable_nn_plr: true
+  quantiles:
+  - 0.9
+  - 0.97
+  - 0.98
+  lgb:
+    num_leaves: 63
+    learning_rate: 0.05
+    min_child_samples: 200
+    max_bin: 255
+    subsample: 0.8
+    colsample_bytree: 0.8
+    n_estimators: 2000
+    early_stopping_rounds: 80
+  catboost:
+    depth: 7
+    learning_rate: 0.05
+    iterations: 2500
+    early_stopping_rounds: 100
+  nn_plr:
+    batch_size: 16384
+    epochs: 25
+    lr: 0.002
+    cat_dropout: 0.02
+    hidden_dim: 256
+    num_blocks: 3
+calibration:
+  z_score: 3.0
+  min_carrier_samples_for_envelope: 2000
+  max_target_ontime: 0.945
+  min_target_severe: 0.012
+  min_ontime_margin: 0.015
+  min_severe_margin: 0.01
+  min_rem_hours: 1.0
+  baseline_method: v9
+  ablation_methods:
+  - v9
+  carrier_drift_limit_pct: 15.0
+opt_v2:
+  families:
+  - v4_xgb
+  - v4_xgb_log
+  - v4_cat
+  - v5_xgb_spec
+  - v5_xgb_log_spec
+  - v5_cat_gpu_full
+  - v5_lgb_spec
+  - v5_res_carrier_spec
+  seeds:
+  - 2026
+  - 2027
+  min_obs_prob: 0.96
+  use_ipcw: false
+  blend_strategy: pinball
+  causal_snapshot_every: 1w
+  drop_anomalous_dates:
+  - '2026-08-31'
+  time_decay_half_life_days: null
+  train_outlier_cap_hours: null
+  min_history_burnin_days: 0
+  use_v3_quantile_grid: true
+  live_state_mode: none
+  spatial_feature_version: v5
+  spatial_cache_subdir: spatial_oof_v5
+  drop_high_card_raw_int_for_trees: true
+  use_v5_stage_aux: true
+  temporal_early_stop: true
+  xgb_aft_km_cal: true
+  cat_stratified_floor: false
+v5_s0:
+  multi_window:
+    enabled: false
+    window_weights:
+    - 0.35
+    - 0.65
+    gammas:
+    - 0.05
+    - 0.2
+    - 0.5
+    - 1.5
+    - 5.0
+    min_carrier_samples: 500
+  decision:
+    use_dow_reweight: false
+    dow_weight_clip:
+    - 0.5
+    - 2.0
+    use_pre_issue_term: false
+    use_bt_split: false
+    min_bt_samples: 15000
+    use_asymmetric_tiers: false
+    asym_ontime_margins:
+    - 0.008
+    - 0.014
+    - 0.025
+    asym_severe_margins:
+    - 0.004
+    - 0.008
+    - 0.015
+  risk_reshape:
+    enabled: false
+    n_rounds: 0
+    max_iter: 150
+    max_depth: 5
+    learning_rate: 0.05
+    min_samples_leaf: 300
+    l2_regularization: 30.0
+    logit_clip: 2.0
+    gain_req_hours: 0.15
+v5_prod:
+  s3_summary_path: artifacts/v5_dev/v5_s3b_crossgen_summary.json
+  v4_oof_dir: artifacts/v4_oof
+  res_family_name: v5_res_carrier_spec
+  tree_base_for_res:
+  - v5_xgb_spec
+  - v5_xgb_log_spec
+  - v5_cat_gpu_full
+  - v5_lgb_spec
+  two_seed_families:
+  - v4_xgb
+  - v4_xgb_log
+  - v4_cat
+  - v5_xgb_spec
+  - v5_xgb_log_spec
+  - v5_cat_gpu_full
+  res_carrier_target_carriers:
+  - LSP_0006
+  - LSP_0002
+  - LSP_0007
+  - LSP_0003
+  - LSP_0004
+  g1_uncensored_ab_test: true
+  g1_ab_min_gain_hours: 0.02
+  emp_safety_floor_ontime: 0.905
+  emp_safety_floor_severe: 0.027
+  audit_gates:
+    zero_blind_clip_shift_hours: -24.5
+    max_drift_pct: 15.0
+    max_lsp1_ch226_p90_ceiling: 400.0
+    min_lsp1_ch51_p90_floor: 185.0
+    min_mean_margin_vs_oracle: 10.0

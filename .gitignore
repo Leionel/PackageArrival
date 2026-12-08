@@ -1,0 +1,47 @@
+# 严禁提交原始比赛数据、大体积中间产物与敏感凭据
+F4_包裹何时到_资料包/data/
+F1_少走一步_资料包/
+F3_一舱装满_资料包/
+/data/
+/data_extension/
+/raw_data/
+/raw_ext/
+*.csv
+!artifacts/experiments_log.csv
+*.parquet
+*.feather
+*.pkl
+*.joblib
+*.txt
+!requirements.txt
+
+# 运行产物与提交目录（保留目录占位）
+artifacts/*
+!artifacts/.gitkeep
+!artifacts/experiments_log.csv
+submissions/*
+!submissions/.gitkeep
+
+# Python / IDE / OS
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+.colab-cli-oauth-config.json
+.env
+.env.*
+!.env.example
+*credentials*.json
+*client_secret*.json
+*service-account*.json
+*service_account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+shein_f4.md
+shein_f4_agent_prompt.md
+*.log
