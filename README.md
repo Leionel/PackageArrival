@@ -1,65 +1,128 @@
-﻿# 2026 SHEIN AI 创新挑战赛 · B 赛道 F4「包裹何时到？」工程方案
+﻿# PackageArrival — 跨境包裹送达时效承诺方案
 
-## 1. 赛题核心与工程原则
-- **评估目标**：最小化预测交付均值偏差 $ME = |\overline{T} - \overline{y}|$，同时约束全部 8 家物流服务商分商准时率 $r_g \ge 90\%$ 且严重超时占比 $s_g \le 3\%$（$y - T > 24\text{h}$），严格版总分 $A = ME + 5\sum_g \max(0, 90 - 100 r_g) + 5\sum_g \max(0, 100 s_g - 3)$。
-- **零泄漏与右截尾可识别性**：
-  1. 严格禁用训练集第 24~66 列 43 个环节未来时间戳作单包裹直输入；所有历史分组统计严格满足事件完成时间 `< issue_time` 且 `< cutoff`。
-  2. 用 `p_obs >= 0.96` 选择成熟度较高的样本，并在每票决策时点之前拟合空间路由画像。各环节按自己的可见时钟进入历史统计。
-  3. 在 `val_clean` 拟合，冻结参数后到 `val_main` 验分。通过双约束后，再用 `val_main` 样本外预测重拟合生产校准器。
+> **2026 SHEIN AI 创新挑战赛 · 全球智能履约赛道（Track B）· F4「包裹何时到？」**  
+> 队伍：**瘫坐眩晕看椅子爆炸** ｜ 成员：肖圣鑫（单人参赛）
 
-## 2. 目录结构
-- [configs/default.yaml](configs/default.yaml) / [configs/exp_v5_prod.yaml](configs/exp_v5_prod.yaml) / [configs/extension.yaml](configs/extension.yaml)：路径、切分日期、计罚参数（`0.90 / 0.03 / 24.0`）与 V5-4 跨代 8 家族生产配置（延展周仅改 YAML 即可重跑）。
-- [src/sync_checkpoint.py](src/sync_checkpoint.py)：双层存储（Colab 高速 NVMe 盘 + 私有 Google Drive 增量断点恢复 `--init / --pull / --push`）。
-- [src/schema_guard.py](src/schema_guard.py) / [src/preprocess.py](src/preprocess.py)：全表流式 Schema 体检与确定性类别词表编码。
-- [src/split_and_ipcw.py](src/split_and_ipcw.py)：双 9 天防截尾验证窗（`val_clean`、`val_main`）与服务商级经验 CDF 成熟度筛选（`p_obs >= 0.96`）。
-- [src/stage_agg.py](src/stage_agg.py) / [src/features.py](src/features.py) / [src/spatial_oof.py](src/spatial_oof.py)：43 列四阶段倒挂清洗、202 维基础因果特征与按周前向滚动空间画像。
-- [src/v5_stage_aux.py](src/v5_stage_aux.py) / [src/v5_models.py](src/v5_models.py) / [src/train_opt_suite.py](src/train_opt_suite.py)：10 维四段子阶段因果先验与 V4+V5 跨代 8 家族（均值 + 11 点非交叉分位网格）训练。
-- [src/v4_blend.py](src/v4_blend.py) / [src/v4_tail_dist.py](src/v4_tail_dist.py) / [src/v4_decision.py](src/v4_decision.py) / [src/cold_start_guard.py](src/cold_start_guard.py)：服务商 L2 收缩融合、PCHIP+POT-GPD 极值右尾拼接、经验锚定 4 桶 SLSQP 凸优化、生产安全线与冷启动护盾。
-- [scripts/run_v5_s4_prod.py](scripts/run_v5_s4_prod.py) / [scripts/promote_v5_to_prod.py](scripts/promote_v5_to_prod.py)：V5-4 全量重训、融合推理、`8+1` 提交硬审计与生产晋升入口。
-- [tests/](tests/)：19 项防泄漏、零响应与校准边界回归单测；[tools/score.py](tools/score.py)：官方原样评分脚本。
+在订单刚流入仓库（`issue_time`）、仓内尚未作业时，仅依据支付前包裹属性与历史履约数据，为每个发往美国的跨境包裹预测从支付到签收的总时长（小时），作为给用户的送达承诺。
 
-## 3. 快速复现指令
+---
+
+## 1. 方法概览
+
+跨境履约普遍呈强右偏重尾，多家服务商的 P97 比 P90 多出 50~144 小时，直接按 P90 承诺无法守住“晚到一天以上不超过 3%”的红线；同时官方严格版对 8 家服务商等权计罚，小体量服务商与测试集新航线切换（如 `LSP_0001` 约 55.75% 切换至新航线）敏感度极高。
+
+本方案将“预测分布”与“承诺决策”拆开，按三步构建：
+
+```text
+原始订单与 43 环节历史数据 (3.3 GB / 526.7 万行, Polars 流式分批处理)
+  │
+  ├─► [1] 按决策时点严格截断的历史特征与多族条件分布
+  │       • 目标解耦为剩余时长 y_rem = y - pre_issue_hours，推理后加回并裁至物理边界
+  │       • 仓内/头程/清关/尾程各环节独立按自身完成时间截断 (known_at < issue_time & < cutoff)
+  │       • 省-市-邮编三层滚动平滑 + 10 维四段子阶段先验 + 成熟样本筛选 (p_obs >= 0.96)
+  │       • 8 组异构树模型家族输出均值 + 11 点非交叉分位网格 (q50..q994)，按服务商 L2 收缩融合
+  │
+  ├─► [2] 分布右尾拼接与带单调约束的分桶数值校准
+  │       • PCHIP + POT-GPD 拼接单票连续右尾
+  │       • 以校准窗真实经验率为锚点，仅用分布模型估计偏移差分，大商分 4 桶 / 小商 1 桶
+  │       • SLSQP 求解带单调与平滑约束的分桶偏移
+  │
+  └─► [3] 同窗安全线与新线冷启动回退保护
+          • 生产端叠加保守经验安全线 (准时率 >= 90.5%, 严重超时 <= 2.7%)
+          • 协变量 TV > 0.20 豁免去偏扣减；低支持度新线按全市场同物理路线 P97 设保护下界
+```
+
+---
+
+## 2. 关键结果（四套口径严格拆开）
+
+所有本地得分均由子进程原样调用官方 [tools/score.py](tools/score.py) 产出，实验明细可逐行核验于 [artifacts/experiments_log.csv](artifacts/experiments_log.csv)（503 条记录）：
+
+| 评估口径 | 对照方案 | 最终方案 | 数据范围与口径说明 |
+|---|---|---|---|
+| **跨期开发验证（严格版 A）**<br>`val_clean` 完整标签校准 → `val_main` 冻结验分 | `378.48`（历史 P90 静态基线）<br>`97.90`（零泄漏单族校准）<br>`83.81`（上一版五族分布校准） | **`81.13`**<br>（标准版 `B = 72.38`） | `val_main` 904,093 条完整真值：`ME = 72.38`，`pen_on = 0.00`，`pen_sev = 8.75`（最差 `LSP_0007` 严重超时 `4.75%`）；开发比较口径，非严格实时或隐藏测试分 |
+| **严格实时删失回放**<br>校准侧亦仅见当时已签收子集 | 单代新模型：`232.35` / `1074.98`<br>上一版五族（双种子）：`134.98` / `331.86`<br>上一版五族（单种子）：`126.75` / `274.72` | **`164.72`**（`<09-12` 窗）<br>**`345.86`**（`<09-03` 窗） | 稳于单代新模型，但在两个实时删失窗上**不及上一版五族方案**；属主开发分与强删失窗口表现之间的取舍（台账第 502–503 行） |
+| **生产同窗校准（离线样本内）**<br>`val_main` 离线全真值重拟合 + 安全线 | 上一版同窗重拟合：`8/8` 达标 | **`8/8` 达标**（离线样本内） | `r_g ∈ [94.52%, 98.11%]`，`s_g ∈ [1.10%, 2.70%]`；使用 `val_main` 全部 904,093 条离线全签收真值（赛题允许测试预测使用全量训练数据），属离线提交口径，非 09-21 实时可得，不代表测试集零超时 |
+| **正式测试集预测分布**<br>`test_202609`（911,415 单，无真值） | 上一版承诺均值：`255.13h`<br>`LSP_0001` 新线 `51/0`：`322.2 / 305.3h` | 承诺均值 **`249.89h`**<br>新线 `51/0`：**`355.4 / 359.6h`** | 仅为**预测承诺均值**（非实际送达时长）；冷启动规则延长 `2,444` 单，折合全体平均增加约 10 分钟；通过 `8+1` 提交核验 |
+
+---
+
+## 3. 仓库结构
+
+```text
+.
+├── configs/
+│   ├── default.yaml               # 主配置：路径、切分日期、计罚阈值 (0.90/0.03/24.0) 与核验门禁
+│   ├── exp_v5_prod.yaml           # 最终跨期 8 家族生产配置
+│   └── extension.yaml             # 决赛延展数据配置（改 YAML 即可一键重跑）
+├── src/
+│   ├── schema_guard.py            # 全表流式 Schema 体检
+│   ├── preprocess.py              # 确定性类别编码与未知类别 (<UNK>) 映射
+│   ├── split_and_ipcw.py          # 双 9 天防截尾验证切分与成熟度筛选 (p_obs >= 0.96)
+│   ├── stage_agg.py               # 43 个履约环节倒挂清洗与独立完成时间截断聚合
+│   ├── features.py                # 202 维基础历史、负载与四阶段特征工程
+│   ├── spatial_oof.py             # 按周前向滚动地理空间平滑与物理路由父先验
+│   ├── v5_stage_aux.py            # 10 维四段子阶段历史预测先验
+│   ├── v5_models.py               # 多族异构条件分布训练（均值 + 11 点非交叉分位）
+│   ├── v4_blend.py                # 服务商 L2 收缩分层融合
+│   ├── v4_tail_dist.py            # PCHIP + POT-GPD 连续右尾拼接
+│   ├── v4_decision.py             # 经验率锚定 + 带单调约束的分桶 SLSQP 数值校准
+│   ├── cold_start_guard.py        # 协变量 TV 豁免与冷启动新线回退保护
+│   └── sync_checkpoint.py         # 双层存储（远端高速盘 + 私有 Drive 断点同步）
+├── scripts/
+│   ├── run_v5_s4_prod.py          # 最终生产全量重训、校准、推理与 8+1 提交核验入口
+│   ├── promote_v5_to_prod.py      # 生产产物晋升与回归复验脚本
+│   ├── generate_report_figures.py # 方案报告 3 张 300 DPI 图表生成脚本
+│   └── build_submission_docs.py   # 基于官方模板生成方案 DOCX/PDF（含 Word 原生 OMML 公式）
+├── tests/                         # 19 项防未来泄漏（篡改未来时间戳最大误差 == 0.0）与校准边界单测
+├── tools/
+│   └── score.py                   # 官方原样评分脚本（严格只读）
+├── artifacts/
+│   └── experiments_log.csv        # 503 条全量受控实验台账
+└── report/
+    ├── F4_方案文档初稿.md          # 方案报告 Markdown 定稿
+    ├── F4_AI协作记录初稿.md        # AI 协作记录 Markdown 定稿
+    ├── f4_red_team_audit_20261203.md # 12 月 3 日跨工具防泄漏复核记录
+    └── figures/                   # 方案报告图表
+```
+
+---
+
+## 4. 快速复现
+
+### 环境与数据准备
+1. Python 3.13（Windows 11 / Linux x86_64 实测通过），安装锁版本依赖：
+   ```bash
+   pip install -r requirements.txt
+   ```
+2. 将官方赛题数据 `train_202608_0920.csv` 与 `test_202609.csv` 放置于 `./data/` 目录（路径可在 `configs/default.yaml` 中修改）。
+
+### 运行命令
 ```bash
-# 1. 安装锁版本依赖
-pip install -r requirements.txt
-
-# 2. 运行 19 项防泄漏与 V5-4 校准边界回归单测
+# 1. 运行 19 项防泄漏与校准边界回归单测（推荐先跑）
 python -m unittest discover -s tests -p "test_*.py"
 
-# 3. V5-4 跨代 8 家族全量重训与 8+1 硬审计（自动探测 GPU CUDA 或纯 CPU）
-python scripts/run_v5_s4_prod.py --config configs/default.yaml   # 另见 configs/exp_v5_prod.yaml
+# 2. 最终方案全量重训、分桶校准与 8+1 提交核验（固定种子 2026/2027，自动探测 GPU/CPU）
+python scripts/run_v5_s4_prod.py --config configs/default.yaml
 
-# 4. 生产晋升与回归验证（官方评测固定调用 tools/score.py）
+# 3. 生产晋升与回归复验
 python scripts/promote_v5_to_prod.py --promote --run-tests
 
-# 5. 纯 CPU 冒烟复现 / 延展周一键重跑
+# 4. 官方口径评测（任意验证窗真值与预测文件）
+python tools/score.py --truth <truth_csv> --pred <pred_csv>
+
+# 5. 纯 CPU 冒烟验证 / 决赛延展周重跑
 CUDA_VISIBLE_DEVICES="" bash scripts/run_all.sh --config configs/default.yaml --smoke
 bash scripts/run_all.sh --config configs/extension.yaml
 ```
 
-## 4. 当前口径：V5-4（跨代 8 家族锁定生产）
+> **算力参考**：526.7 万行全量 8 家族重训建议在 24 GB VRAM GPU（如 Colab L4，约 2 小时）执行；融合推理与 `8+1` 核验在 52 GiB RAM CPU 上约 18.6 分钟；无 GPU 环境自动降级为多线程 CPU。
 
-V5-4 = `v5_stage_aux` 四段因果先验（装车/干线/转运/派送，10 维）+ V4/V5 跨代 8 家族融合 + `v4_2d` 分桶校准；在 526.7 万行全量成熟池（`cutoff = 2026-09-21`）重训，并叠加同窗经验安全线与冷启动护盾。
+---
 
-| 指标 | V4-2d 锁定 | **V5-4** |
-| --- | ---: | ---: |
-| OOT 严格总分 `A`（`val_clean→val_main`，904,093 条真值） | 83.8107 | **81.1326**（`ME=72.3788`, `pen_on=0`, `pen_sev=8.7538`） |
-| 前置删失窗 `B_ec_to_main` / `B_early_to_clean` | — | 164.7213 / 345.8591 |
-| 生产校准期（8 家服务商） | 8/8 零违约 | **8/8 零违约**（`r_g∈[94.52%,98.11%]`，`s_g∈[1.10%,2.70%]`） |
-| 测试集提交均值 / P90 / P97（小时） | 255.13 / 338.51 / 486.97 | **249.89 / 329.02 / 448.69** |
+## 5. 口径边界与数据说明
 
-- 预测文件 `submissions/pred_f4.csv` 为 911,415 行，经 `8+1` 硬审计；因其属于运行产物，**不随代码仓库发布**。
-- 复现入口：`scripts/run_v5_s4_prod.py`（配置 `configs/default.yaml`、`configs/exp_v5_prod.yaml`）；晋升与回归：`scripts/promote_v5_to_prod.py --promote --run-tests`；评分固定调用 `tools/score.py`。
-- 更多细节：[方案文档](report/F4_方案文档初稿.md)、[V5 计划](report/f4_v5_plan_20261206.md)、[红队审计](report/f4_red_team_audit_20261203.md)、真实实验台账 [experiments_log.csv](artifacts/experiments_log.csv)。
-
-## 5. 历史版本（审计前后对照）
-
-| 阶段版本 | 验证方式 | 严格总分 `A` | 关键结论 |
-| --- | --- | ---: | --- |
-| `V0_hier_p90` | `val_main` | 378.48 | 五级分层静态基线 |
-| `V9_lagrange_causal` | OOT | 97.90 | 红队修复因果单族起跑线 |
-| `V4-2d` | OOT | 83.81 | 五族 + PCHIP-GPD 尾拼接 + SLSQP |
-| **`V5-3b / V5-4`** | OOT | **81.13** | 跨代 8 家族 + 四段因果先验 |
-
-## 6. 数据与发布说明
-本仓库仅含代码、配置、测试、文档与实验台账，**不含**原始比赛 CSV、Parquet 中间产物、模型权重/缓存、预测文件与任何凭据。请自行将官方数据放入 `./data/`（见 `configs/default.yaml`）后复现。
+- **数据保密**：本仓库**不包含**任何原始比赛 CSV、中间 Parquet 缓存、模型权重、预测文件 `submissions/pred_f4.csv` 或认证凭据。
+- **零未来泄漏**：训练集第 24~66 列（43 个履约环节时间戳）严禁作为单包裹决策时输入特征；所有历史聚合与子阶段先验均按各自实际完成时间严格截断，并由 `tests/test_no_leakage.py` 强制断言“篡改未来时间戳，202 维基础特征逐元素最大误差严格等于 `0.0`”。
+- **离线提交口径说明**：根据赛题第六节规定（*“测试预测可以使用全部训练数据”*），最终生产重训（`5,223,914` 行，剔除异常日 `08-31`）与生产分桶校准（`val_main` 全部 `904,093` 条离线全签收真值）使用了离线完整训练标签，属于竞赛离线提交口径，而非 9 月 21 日当天实时可得。
+- **内部代号与台账映射**：详见 [F4_方案文档初稿.md](report/F4_方案文档初稿.md) 附录，可将正文方法名逐一映射至 `configs/` 配置及 `artifacts/experiments_log.csv` 对应行号。
