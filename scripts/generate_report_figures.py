@@ -61,7 +61,7 @@ def make_fig1_carrier_tail_and_coldstart() -> None:
 
     ax1.axvspan(0.28, 3.5, color="#FEF2F2", alpha=0.55, zorder=1)
     ax1.text(
-        0.32, 0.395, "小体量高赔率区\n(件量<3%，等权计罚杠杆20:1~100:1)",
+        0.32, 0.395, "小体量高罚分杠杆区\n(件量<3%，等权计罚敏感度极高)",
         fontsize=8.3, color="#991B1B", va="top",
         bbox=dict(boxstyle="round,pad=0.3", facecolor="white", edgecolor="#FECACA", alpha=0.92),
     )
@@ -120,7 +120,7 @@ def make_fig1_carrier_tail_and_coldstart() -> None:
         y_pos = max(yf, m_prev[i]) + 6 if d < 0 else yf + 6
         ax2.text(x[i] + w * 0.95, y_pos, f"{sign}{d:.1f}h", ha="center", va="bottom", fontsize=8.2, fontweight="bold", color=color)
 
-    ax2.hlines(324.4, 2.6, 4.45, colors=AMBER, linestyles="--", linewidth=1.2, label="chnl=51 事后 P97 (324.4h)")
+    ax2.hlines(324.4, 2.6, 4.45, colors=AMBER, linestyles="--", linewidth=1.2, label="chnl=51 训练集19单事后P97 (324.4h)")
 
     ax2.set_xticks(x)
     ax2.set_xticklabels(cats, fontsize=8.5)
@@ -240,7 +240,7 @@ def make_fig3_milestone_waterfall() -> None:
     ax1.set_ylim(0, 425)
     style_ax(ax1, grid_axis="y")
     ax1.set_ylabel("跨期开发验证严格总分 A（小时，越低越好）", fontsize=9.8, fontweight="bold", color=NAVY)
-    ax1.set_title("(a) 同口径零泄漏方法对照（val_main 90.4 万完整真值）", fontsize=10.5, fontweight="bold", color=NAVY, pad=10)
+    ax1.set_title("(a) 跨期开发对照（非严格实时/隐藏测试成绩，val_main 90.4 万真值）", fontsize=9.8, fontweight="bold", color=NAVY, pad=10)
     ax1.legend(frameon=True, facecolor="white", edgecolor=LIGHT_GRAY, fontsize=8.3, loc="upper right")
 
     # Right panel: Zoom-in on calibrated methods
@@ -268,7 +268,7 @@ def make_fig3_milestone_waterfall() -> None:
     ax2.set_ylim(0, 115)
     style_ax(ax2, grid_axis="y")
     ax2.set_ylabel("严格版总分 A（小时）", fontsize=10, fontweight="bold", color=NAVY)
-    ax2.set_title("(b) 校准后各阶段局部放大：从 97.90 降至 81.13（-16.77h）", fontsize=10.5, fontweight="bold", color=NAVY, pad=10)
+    ax2.set_title("(b) 跨期开发校准阶段放大：97.90 → 81.13（仍有 8.75 严重超时罚分）", fontsize=9.8, fontweight="bold", color=NAVY, pad=10)
     ax2.legend(frameon=True, facecolor="white", edgecolor=LIGHT_GRAY, fontsize=8.2, loc="upper right")
 
     plt.tight_layout(w_pad=2.2)
