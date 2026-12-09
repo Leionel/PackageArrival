@@ -20,6 +20,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_DOCX = ROOT / "作品说明单模板.docx"
+AI_TEMPLATE_DOCX = ROOT / "AI协作记录模板.docx"
 REPORT_DIR = ROOT / "report"
 FIG_DIR = REPORT_DIR / "figures"
 
@@ -703,114 +704,133 @@ def build_main_report_docx(eqs: dict[str, etree._Element]) -> None:
 
 
 def build_ai_record_docx() -> None:
-    doc = docx.Document()
+    shutil.copyfile(AI_TEMPLATE_DOCX, OUT_AI_DOCX)
+    doc = docx.Document(str(OUT_AI_DOCX))
+
     for sec in doc.sections:
-        sec.top_margin = Cm(1.8)
-        sec.bottom_margin = Cm(1.8)
-        sec.left_margin = Cm(1.8)
-        sec.right_margin = Cm(1.8)
+        sec.top_margin = Cm(1.4)
+        sec.bottom_margin = Cm(1.4)
+        sec.left_margin = Cm(1.4)
+        sec.right_margin = Cm(1.4)
 
-    p_banner = doc.add_paragraph()
-    p_banner.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_banner.paragraph_format.space_after = Pt(4)
-    r_b = p_banner.add_run("SHEIN AI 创新挑战赛 · AI 协作记录")
-    set_run_font(r_b, size_pt=15.0, bold=True, color=NAVY)
+    # Clean banner Table 0
+    t0_cell = doc.tables[0].cell(0, 0)
+    set_cell_margins(t0_cell, top=55, bottom=55, left=100, right=100)
+    for p in t0_cell.paragraphs:
+        if "如实记录" in p.text or "灰色小字" in p.text:
+            p.text = "队伍：瘫坐眩晕看椅子爆炸 · 所选赛题：F4「包裹何时到？」 · 成员：1 人（肖圣鑫）"
+            for r in p.runs:
+                set_run_font(r, size_pt=8.4, color=RGBColor(0xCB, 0xD5, 0xE1))
 
-    p_sub = doc.add_paragraph()
-    p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub.paragraph_format.space_after = Pt(10)
-    r_s = p_sub.add_run("队伍名称：瘫坐眩晕看椅子爆炸   |   所选赛题：F4 包裹何时到？   |   成员人数：1 人（肖圣鑫）")
-    set_run_font(r_s, size_pt=9.2, color=MUTED)
+    # Remove draft helper paragraphs & any forced internal page breaks so no half-empty pages appear
+    for p in doc.paragraphs:
+        for br in list(p._p.findall(".//" + qn("w:br"))):
+            if br.get(qn("w:type")) == "page":
+                br.getparent().remove(br)
+        pPr = p._p.find(qn("w:pPr"))
+        if pPr is not None:
+            pbb = pPr.find(qn("w:pageBreakBefore"))
+            if pbb is not None:
+                pPr.remove(pbb)
+        if "填写要点" in p.text or "不够写可以复制表格行" in p.text:
+            p.text = ""
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+        else:
+            p.paragraph_format.space_before = Pt(6.0)
+            p.paragraph_format.space_after = Pt(2.5)
 
-    add_heading_1(doc, "01 使用的 AI 工具与模型")
-    add_styled_table(
-        doc,
-        ["工具 / 模型（含版本）", "用在哪些环节", "谁在用", "费用或额度"],
-        [
-            ["Google Antigravity（AGY，主力）", "文献检索、526 万行流式特征与多族分位建模编码、分桶校准与核验脚本、Colab 远程调度及文档整理", "队长（单人参赛）", "官方商业包月订阅额度（无额外按量计费；Colab 算力另计）"],
-            ["OpenAI Codex（交叉复核）", "作为第二个 AI 工具对主代码做防泄漏交叉复核与局部脚本重构", "队长（单人参赛）", "官方商业包月订阅额度（无额外按量计费）"],
-        ],
-        col_widths_cm=[3.8, 6.2, 2.4, 4.8],
-        font_size=8.4,
-    )
+    # Table 1 (4x4 -> keep header + 2 rows, remove trailing empty row)
+    t1 = doc.tables[1]
+    if len(t1.rows) > 3:
+        t1._tbl.remove(t1.rows[3]._tr)
+    t1_rows = [
+        ["Google Antigravity（AGY，主力）", "文献检索、526 万行流式特征与多族分位建模编码、分桶校准与核验脚本、Colab 远程调度及文档整理", "队长（单人参赛）", "官方商业包月订阅额度（无额外按量计费；Colab 算力另计）"],
+        ["OpenAI Codex（交叉复核）", "作为第二个 AI 工具对主代码做防泄漏交叉复核与局部脚本重构", "队长（单人参赛）", "官方商业包月订阅额度（无额外按量计费）"],
+    ]
+    for ri, rdata in enumerate(t1_rows):
+        for ci, val in enumerate(rdata):
+            set_cell_text(t1.cell(ri + 1, ci), val, size_pt=8.2, line_spacing=1.18)
 
-    add_heading_1(doc, "02 分工概览")
-    add_styled_table(
-        doc,
-        ["环节", "人负责", "AI 负责", "人怎么检查 AI 的产出"],
-        [
-            ["理解题目与业务", "拆解非对称计罚规则、定下工程红线（原始数据只读、零未来泄漏、防乐观切分、零伪造指标）、定夺风控取舍", "梳理时效承诺与极值分布文献、写 526 万行只读体检与协变量漂移诊断脚本", "对照官方赛题与 tools/score.py 原公式逐项核对；复查 8 家分布与 TV 统计，拍板 LSP_0001 新线保护与去偏回滚"],
-            ["建模与工程开发", "定目录与 YAML 规范、审时间截断边界、把关每阶段准入门禁与算力启停", "写流式 Polars 特征、四段子阶段先验、滚动空间画像、多族分位训练、PCHIP-GPD 与 SLSQP 分桶校准代码", "坚持单变量变更；逐行看时间截断条件（known_at < issue_time 且 < cutoff）与目标加回；查 Git 差异"],
-            ["复核、验证与测试", "引入第二个 AI 工具做防泄漏交叉复核、定跨期开发 + 实时删失回放双口径门禁、拍板作废旧成绩与回滚无增益尝试", "写 19 项防泄漏与校准边界回归单测、封装 tools/score.py 子进程评测、执行 8+1 提交核验", "正式分数只认子进程调 tools/score.py 的输出；核对 experiments_log.csv 台账与 pred_f4.csv 行数、键序及 SHA256"],
-            ["文档与可视化", "定评委视角叙事顺序、核对全部数字与口径边界（拆开跨期开发、实时回放、离线样本内校准与测试集均值）", "按仓库真实产物画 3 张图、整理《作品说明单》、方案正文与《AI 协作记录》", "逐条对照 experiments_log.csv、calibration_params_prod_applied.json 与 submission_audit.json 核验每个数字"],
-        ],
-        col_widths_cm=[2.2, 4.8, 5.0, 5.2],
-        font_size=8.1,
-    )
+    # Table 2 (5x4): 分工概览
+    t2 = doc.tables[2]
+    t2_rows = [
+        ["拆解非对称计罚规则、定下工程红线（原始数据只读、零未来泄漏、防乐观切分、零伪造指标）、定夺风控取舍", "梳理时效承诺与极值分布文献、写 526 万行只读体检与协变量漂移诊断脚本", "对照官方赛题与 tools/score.py 原公式逐项核对；复查 8 家分布与 TV 统计，拍板 LSP_0001 新线保护与去偏回滚"],
+        ["定目录与 YAML 规范、审时间截断边界、把关每阶段准入门禁与算力启停", "写流式 Polars 特征、四段子阶段先验、滚动空间画像、多族分位训练、PCHIP-GPD 与 SLSQP 分桶校准代码", "坚持单变量变更；逐行看时间截断条件（known_at < issue_time 且 < cutoff）与目标加回；查 Git 差异"],
+        ["引入第二个 AI 工具做防泄漏交叉复核、定跨期开发 + 实时删失回放双口径门禁、拍板作废旧成绩与回滚无增益尝试", "写 19 项防泄漏与校准边界回归单测、封装 tools/score.py 子进程评测、执行 8+1 提交核验", "正式分数只认子进程调 tools/score.py 的输出；核对 experiments_log.csv 台账与 pred_f4.csv 行数、键序及 SHA256"],
+        ["定评委视角叙事顺序、核对全部数字与口径边界（拆开跨期开发、实时回放、离线样本内校准与测试集均值）", "按仓库真实产物画 3 张图、整理《作品说明单》、方案正文与《AI 协作记录》", "逐条对照 experiments_log.csv、calibration_params_prod_applied.json 与 submission_audit.json 核验每个数字"],
+    ]
+    for ri, rdata in enumerate(t2_rows):
+        for ci, val in enumerate(rdata):
+            set_cell_text(t2.cell(ri + 1, ci + 1), val, size_pt=8.0, line_spacing=1.16)
 
-    add_heading_1(doc, "03 成本与时间")
-    add_styled_table(
-        doc,
-        ["本队投入总时长", "AI 调用大致费用", "用 AI 节省的时间（估计）", "其他说明"],
-        [
-            [
-                "约 60 小时（单人参赛，2026-12-01 至 12-09）",
-                "个人商业包月订阅制额度（AGY 与 Codex 均在固定月费内，无按 Token 计费）；远端算力用 Google Colab Pro+ 按需消耗（High-RAM CPU 约 0.26 CU/hr，期末余额 133.08 CU）",
-                "粗估节省约 **120–160 小时**（按单人手写 526 万行流式特征工程、多族训练融合、19 项单测与 8+1 核验脚本的常规工作量估算）",
-                "重度训练与全量特征提取通过 google-colab-cli 在远端 L4 / T4 / High-RAM CPU 运行，验收后导出日志并停机止损",
-            ]
-        ],
-        col_widths_cm=[2.8, 5.2, 4.6, 4.6],
-        font_size=8.1,
-    )
+    # Table 3 (2x4): 成本与时间
+    t3 = doc.tables[3]
+    t3_row = [
+        "约 60 小时（单人参赛，2026-12-01 至 12-09）",
+        "个人商业包月订阅制额度（AGY 与 Codex 均在固定月费内，无按 Token 计费）；远端算力用 Google Colab Pro+ 按需消耗（High-RAM CPU 约 0.26 CU/hr，期末余额 133.08 CU）",
+        "粗估节省约 **120–160 小时**（按单人手写 526 万行流式特征工程、多族训练融合、19 项单测与 8+1 核验脚本的常规工作量估算）",
+        "重度训练与全量特征提取通过 google-colab-cli 在远端 L4 / T4 / High-RAM CPU 运行，验收后导出日志并停机止损",
+    ]
+    for ci, val in enumerate(t3_row):
+        set_cell_text(t3.cell(1, ci), val, size_pt=8.0, line_spacing=1.16)
 
-    add_heading_1(doc, "04 协作记录（按时间，聚焦对作品有决定性影响的节点）")
-    add_styled_table(
-        doc,
-        ["编号", "日期", "要解决的任务", "给 AI 的输入 / AI 产出摘要", "处理结果与说明"],
-        [
-            ["1", "12-01~02", "搭防截尾验证、基线与初版校准", "输入赛题、score.py 与红线规范；产出流式预处理、历史 P90 基线（378.48）及初版多族校准（本地分一度降到 93.65）", "修改后采纳（后续作废旧分）：降分太快引起警惕，触发次日跨工具交叉复核"],
-            ["2", "12-03", "**核心转折：第二个 AI 工具交叉复核，排查时间穿越**", "暂停冲分，用 Codex 逐行复核主代码特征可见性、验证选型与提交检查；定位 4 项 P0 缺陷，作者核验重构按周滚动快照与分环节完成时间截断，固化零泄漏单测", "**采纳并作废全部旧成绩**：拍板作废 93.65 等复核前结果，建立零泄漏起跑线（97.90）"],
-            ["3", "12-04", "多族分布升级 + 测试集协变量扫描", "升级多族分布并扫描 8 家协变量漂移；跨期分降到 90.68，TV 扫描首次发现 **LSP_0001 测试集 55.75% 新航线切换**与 11 倍 GPD 尾指数差", "采纳：锁定分服务商解耦校准与冷启动新线回退保护两个方向"],
-            ["4", "12-05", "决策层升级与多窗受控消融", "强制单变量变更，所有候选跨双种子×3 窗由 score.py 裁决；实现分商 L2 融合、PCHIP-GPD、经验锚定 4 桶 SLSQP（83.81）与新线保护，并测 8 项文献升级", "部分采纳、8 项前沿升级全部回滚：低自由度经验锚定远稳于复杂动态重加权"],
-            ["5", "12-06~08", "四段子阶段先验、跨期多族融合与离线重训", "按时间截断抽四段先验并做跨期 8 族融合，跨期开发分降到 **81.13**（标准版 72.38），两实时窗 164.72/345.86（稳于单代新模型，但如实记录不及上一版 134.98/331.86）；剔除无增益模块并过 8+1 核验", "采纳并锁定提交：测试集预测均值 249.89h，冷启动延长 2,444 单（折合全体平均约 +10 分钟）"],
-            ["6", "12-08~09", "评委视角重构文档、核验口径与配图", "去掉版本号流水账，按业务主线与四大评审理念重构报告，核验离线校准队列并画 3 张 300 DPI 图、换 Word 原生公式，修正三处易歧义术语", "修改后采纳：文档所有数字与台账、JSON 参数及核验报告逐项一致"],
-        ],
-        col_widths_cm=[0.9, 1.5, 3.2, 6.4, 5.2],
-        font_size=7.9,
-    )
+    # Table 4 (7x7): 协作记录 (6 nodes)
+    t4 = doc.tables[4]
+    t4_rows = [
+        ["1", "12-01~02", "搭防截尾验证、基线与初版校准", "赛题资料包、tools/score.py 与工程红线规范（AGENTS.md）", "产出流式预处理、历史 P90 基线（378.48）及初版多族校准（本地分一度降到 93.65）", "修改后采纳（后续作废）", "降分太快引起警惕，触发次日跨工具交叉复核"],
+        ["2", "12-03", "**核心转折：第二个 AI 工具交叉复核，排查时间穿越**", "暂停冲分，用 Codex 逐行复核主代码特征可见性、验证选型与提交检查脚本", "定位 4 项 P0 缺陷；作者核验重构按周滚动快照与分环节完成时间截断，固化零泄漏单测", "**采纳并作废旧分**", "拍板作废 93.65 等复核前结果，建立零泄漏起跑线（97.90）"],
+        ["3", "12-04", "多族分布升级 + 测试集协变量扫描", "升级多族条件分布，并对 8 家服务商做 val_main→test 协变量漂移与尾部诊断", "跨期分降到 90.68；TV 扫描首次发现 **LSP_0001 测试集 55.75% 新航线切换**与 11 倍 GPD 尾指数差", "采纳", "锁定分服务商解耦校准与冷启动新线回退保护两个方向"],
+        ["4", "12-05", "决策层升级与多窗受控消融", "强制单变量变更，所有候选跨双种子×3 窗由 tools/score.py 统一裁决", "实现分商 L2 融合、PCHIP-GPD、经验锚定 4 桶 SLSQP（83.81）与新线保护；测试 8 项文献升级", "部分采纳、其余弃用", "8 项前沿升级全部回滚；低自由度经验锚定远稳于复杂动态重加权"],
+        ["5", "12-06~08", "四段子阶段先验、跨期融合与离线重训", "按时间截断抽四段先验并做跨期 8 族融合，按赛题允许的全量离线数据重训并做 8+1 核验", "跨期开发分降到 **81.13**（标准版 72.38），两实时窗 164.72/345.86（稳于单代新模型，但如实记录不及上一版 134.98/331.86）；过 8+1 核验", "采纳并锁定提交", "测试集预测均值 249.89h，冷启动延长 2,444 单（折合全体平均约 +10 分钟）"],
+        ["6", "12-08~09", "评委视角重构文档、核验口径与配图", "去掉版本号流水账，按业务主线与四大评审理念重构报告，核验离线校准队列并配图", "按官方模板生成方案与协作记录，画 3 张 300 DPI 图、换 Word 原生公式，修正三处易歧义术语", "修改后采纳", "所有数字与实验台账、JSON 参数及核验报告逐项一致"],
+    ]
+    for ri, rdata in enumerate(t4_rows):
+        for ci, val in enumerate(rdata):
+            set_cell_text(t4.cell(ri + 1, ci), val, size_pt=7.5, line_spacing=1.12)
 
-    add_heading_1(doc, "05 纠错记录（AI 给了错误或不合适的结果，我们发现并纠正的过程）")
-    add_styled_table(
-        doc,
-        ["编号", "AI 的错误", "怎么发现的", "怎么纠正的", "之后怎么避免"],
-        [
-            ["1", "空间画像隐性时间穿越：初版按总截止过滤后做随机 K 折，训练行看到决策后才签收的包裹；测试截止误设 None", "12 月 3 日引入第二个 AI 工具（Codex）逐行复核时间过滤逻辑时发现", "作者核验重构为按周向前滚动快照，测试集锁定 cutoff=09-21，**拍板作废全部旧成绩**", "把“篡改未来任意环节时间戳，202 维基础特征最大误差 == 0.0”写进必跑单测"],
-            ["2", "阶段代理时钟错位：用出库代理打包、清关代理放行，忽略数万至数十万条原始记录倒挂", "交叉复核直接扫描 526 万行时间戳顺序，发现 72,215 行打包晚于出库、537,578 行放行晚于清关", "为每个阶段字段绑定各自实际完成时间 known_at，严格执行 known_at < issue_time 且 < cutoff", "新增跨阶段独立时钟篡改单测，覆盖 pack_time / fully_released_time 越界"],
-            ["3", "包络校准 +24h 错位与假真值检查：早期校准多承诺 24h；提交检查脚本曾用 pred−20 造假真值", "交叉复核手推公式发现两代得分重合，并追查异常 A=20.0 日志来源", "修正公式为精确整数覆盖计数；删掉假真值逻辑，强制只认 val_main 真实真值", "建 calibration_params_prod_applied.json 完整指纹签名绑定配置与代码哈希"],
-            ["4", "把 LSP_0001 新线换量误判为右删失并施加 −9.12h 扣减，加剧新渠道低估风险", "人工要求对 8 家做 val_main→test 协变量 TV 扫描，发现 LSP_0001 有 55.75% 切到新航线", "加 TV>0.20 豁免门禁，历史回放证实扣减损益后锁死 debias_scale=0.0，上线新线保护", "任何生产后处理规则必须先过历史真值回放并查目标窗协变量 TV 偏移"],
-            ["5", "文献前沿升级在实时删失窗反噬：NEX-CRC、Day-Block、纯模型约束、离散生存网络、TabM AdaQR 跨窗退化", "强制跑齐跨期开发 + 双实时删失窗共 6 窗官方评分，暴露跨窗不稳定", "改用校准窗经验率锚定（6 窗均优于对照）；把上述复杂升级全部回滚", "固化“单变量 + 多窗删失防反弹”门禁，不拿单窗或单模 Pinball 当晋级依据"],
-            ["6", "风险调整初版覆盖锚点 + 文稿口径夸大：初版用绝对平移覆盖锚点；初稿混用“因果特征/凸优化/测试集 ME”", "实时护栏回放定位到 v5_risk_reshape.py；终审跨模型逐句挑刺发现术语与口径瑕疵", "改为相对增量并补零干预单测（后因无净增益整体剔除）；文稿修正三处术语并拆清四套口径", "二阶段修正模块必须过零干预恒等性单测；交付前独立核对口径边界"],
-        ],
-        col_widths_cm=[0.8, 3.8, 3.8, 4.4, 4.4],
-        font_size=7.8,
-    )
+    # Table 5 (4x6 -> add 3 rows for 6 items): 纠错记录
+    t5 = doc.tables[5]
+    while len(t5.rows) < 7:
+        t5.add_row()
+    t5_rows = [
+        ["1", "空间画像隐性时间穿越：初版按总截止过滤后做随机 K 折，训练行看到决策后才签收的包裹；测试截止误设 None", "12 月 3 日引入第二个 AI 工具（Codex）逐行复核时间过滤逻辑时发现", "作者核验重构为按周向前滚动快照，测试集锁定 cutoff=09-21，**拍板作废全部旧成绩**", "把“篡改未来任意环节时间戳，202 维基础特征最大误差 == 0.0”写进必跑单测", "1, 2"],
+        ["2", "阶段代理时钟错位：用出库代理打包、清关代理放行，忽略数万至数十万条原始记录倒挂", "交叉复核直接扫描 526 万行时间戳顺序，发现 72,215 行打包晚于出库、537,578 行放行晚于清关", "为每个阶段字段绑定各自实际完成时间 known_at，严格执行 known_at < issue_time 且 < cutoff", "新增跨阶段独立时钟篡改单测，覆盖 pack_time / fully_released_time 越界", "1, 2"],
+        ["3", "包络校准 +24h 错位与假真值检查：早期校准多承诺 24h；提交检查脚本曾用 pred−20 造假真值", "交叉复核手推公式发现两代得分重合，并追查异常 A=20.0 日志来源", "修正公式为精确整数覆盖计数；删掉假真值逻辑，强制只认 val_main 真实真值", "建 calibration_params_prod_applied.json 完整指纹签名绑定配置与代码哈希", "1, 2"],
+        ["4", "把 LSP_0001 新线换量误判为右删失并施加 −9.12h 扣减，加剧新渠道低估风险", "人工要求对 8 家做 val_main→test 协变量 TV 扫描，发现 LSP_0001 有 55.75% 切到新航线", "加 TV>0.20 豁免门禁，历史回放证实扣减损益后锁死 debias_scale=0.0，上线新线保护", "任何生产后处理规则必须先过历史真值回放并查目标窗协变量 TV 偏移", "3, 4"],
+        ["5", "文献前沿升级在实时删失窗反噬：NEX-CRC、Day-Block、纯模型约束、离散生存网络、TabM AdaQR 跨窗退化", "强制跑齐跨期开发 + 双实时删失窗共 6 窗官方评分，暴露跨窗不稳定", "改用校准窗经验率锚定（6 窗均优于对照）；把上述复杂升级全部回滚", "固化“单变量 + 多窗删失防反弹”门禁，不拿单窗或单模 Pinball 当晋级依据", "4"],
+        ["6", "风险调整初版覆盖锚点 + 文稿口径夸大：初版用绝对平移覆盖锚点；初稿混用“因果特征/凸优化/测试集 ME”", "实时护栏回放定位到 v5_risk_reshape.py；终审跨模型逐句挑刺发现术语与口径瑕疵", "改为相对增量并补零干预单测（后因无净增益整体剔除）；文稿修正三处术语并拆清四套口径", "二阶段修正模块必须过零干预恒等性单测；交付前独立核对口径边界", "5, 6"],
+    ]
+    for ri, rdata in enumerate(t5_rows):
+        for ci, val in enumerate(rdata):
+            set_cell_text(t5.cell(ri + 1, ci), val, size_pt=7.5, line_spacing=1.12)
 
-    add_heading_1(doc, "06 小结")
-    add_styled_table(
-        doc,
-        ["问题", "回答"],
-        [
-            ["AI 帮助最大的地方", "① 工程落地快：单人约 60 小时内完成了 526 万行流式聚合、多族分位训练、低内存适配与 19 项单测；② 原型验证与交叉复核：既能快速把 GPD 尾拼接、分桶 SLSQP 校准落成代码，也能用第二个 AI 工具逐行查主代码，很快暴露隐蔽的时间穿越和公式错误。"],
-            ["AI 最不可靠、必须人工把关的地方", "① 隐蔽时序泄漏：AI 在多表关联和 OOF 构造里很容易写出“不报错但看到未来”的代码，必须由人定红线、做交叉复核并拍板作废旧成绩；② 偏爱复杂方法与单窗指标：AI 倾向保留复杂动态重加权或网络改动，必须由人守住多窗删失门禁和无增益即回滚；③ 业务排雷与结论克制：发现 LSP_0001 新线切换、如实并列实时窗取舍以及写清“未完全消除”，都离不开人工判断。"],
-            ["重来一次，会怎么调整分工", "① 第 1 天就把跨工具防泄漏复核和单测立好，先写“篡改未来时间戳零响应”测试再写特征；② 更早落盘标准 OOF 缓存，把底层训练和上层校准拆开，在本地 CPU 高频调决策层；③ 动笔前先按评委问题搭框架，直接围绕业务矛盾、方法依据、同口径证据和风险边界写，减少后期大改。"],
-        ],
-        col_widths_cm=[3.2, 14.0],
-        font_size=8.2,
-    )
+    # Table 6 (3x2): 小结
+    t6 = doc.tables[6]
+    t6_vals = [
+        "① 工程落地快：单人约 60 小时内完成了 526 万行流式聚合、多族分位训练、低内存适配与 19 项单测；② 原型验证与交叉复核：既能快速把 GPD 尾拼接、分桶 SLSQP 校准落成代码，也能用第二个 AI 工具逐行查主代码，很快暴露隐蔽的时间穿越和公式错误。",
+        "① 隐蔽时序泄漏：AI 在多表关联和 OOF 构造里很容易写出“不报错但看到未来”的代码，必须由人定红线、做交叉复核并拍板作废旧成绩；② 偏爱复杂方法与单窗指标：AI 倾向保留复杂动态重加权或网络改动，必须由人守住多窗删失门禁和无增益即回滚；③ 业务排雷与结论克制：发现 LSP_0001 新线切换、如实并列实时窗取舍以及写清“未完全消除”，都离不开人工判断。",
+        "① 第 1 天就把跨工具防泄漏复核和单测立好，先写“篡改未来时间戳零响应”测试再写特征；② 更早落盘标准 OOF 缓存，把底层训练和上层校准拆开，在本地 CPU 高频调决策层；③ 动笔前先按评委问题搭框架，直接围绕业务矛盾、方法依据、同口径证据和风险边界写，减少后期大改。",
+    ]
+    for ri, val in enumerate(t6_vals):
+        set_cell_text(t6.cell(ri, 1), val, size_pt=8.1, line_spacing=1.18)
+
+    # Clean table styling: cantSplit, repeat headers on Tables 1..5, uniform padding
+    for ti in range(1, 7):
+        tbl = doc.tables[ti]
+        for ri, row in enumerate(tbl.rows):
+            trPr = row._tr.get_or_add_trPr()
+            trPr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
+            if ri == 0 and ti <= 5:
+                trPr.append(parse_xml(f'<w:tblHeader {nsdecls("w")}/>'))
+                for c in row.cells:
+                    for hp in c.paragraphs:
+                        hp.paragraph_format.keep_with_next = True
+            for cell in row.cells:
+                set_cell_margins(cell, top=36, bottom=36, left=60, right=60)
 
     doc.save(str(OUT_AI_DOCX))
-    print("Saved AI DOCX:", OUT_AI_DOCX)
+    print("Saved AI DOCX (official template):", OUT_AI_DOCX)
 
 
 def export_pdfs_via_word() -> None:
