@@ -8,33 +8,32 @@
   3. 在 `val_clean` 拟合，冻结参数后到 `val_main` 验分。通过双约束后，再用 `val_main` 样本外预测重拟合生产校准器。
 
 ## 2. 目录结构
-- [configs/default.yaml](configs/default.yaml) / [configs/extension.yaml](configs/extension.yaml)：路径、切分日期、计罚参数与四族模型统一配置（考试周 `12-16~21` 延展仅改 YAML 即可一键重跑）。
+- [configs/default.yaml](configs/default.yaml) / [configs/exp_v5_prod.yaml](configs/exp_v5_prod.yaml) / [configs/extension.yaml](configs/extension.yaml)：路径、切分日期、计罚参数（`0.90 / 0.03 / 24.0`）与 V5-4 跨代 8 家族生产配置（延展周仅改 YAML 即可重跑）。
 - [src/sync_checkpoint.py](src/sync_checkpoint.py)：双层存储（Colab 高速 NVMe 盘 + 私有 Google Drive 增量断点恢复 `--init / --pull / --push`）。
 - [src/schema_guard.py](src/schema_guard.py) / [src/preprocess.py](src/preprocess.py)：全表流式 Schema 体检与确定性类别词表编码。
-- [src/split_and_ipcw.py](src/split_and_ipcw.py)：双 9 天防截尾验证窗（`val_clean`、`val_main`）与服务商级经验 CDF 成熟度权重。
-- [src/stage_agg.py](src/stage_agg.py) / [src/features.py](src/features.py)：43 列四阶段倒挂清洗流式聚合与 202 维因果特征工程。
-- [src/spatial_oof.py](src/spatial_oof.py) 按时间向前滚动的空间路由与阶段画像。
-- [src/train_opt_suite.py](src/train_opt_suite.py)：全量成熟池四异构族（XGBoost Hist Multi-Quantile、LightGBM、CatBoost、PyTorch PLR-ResNet4Head）四头保序模型训练与跨窗融合。
-- [src/calibrate.py](src/calibrate.py)：分服务商二项标准误安全裕度 + V8 异方差线性尾部包络校准 + 1,000 次分层 Bootstrap 压测。
-- [src/predict_and_check.py](src/predict_and_check.py)：全量成熟池多种子重训 + 锁定 OOF 校准 + 7 项提交硬审计。
-- [tests/test_no_leakage.py](tests/test_no_leakage.py)：未来时间戳篡改零响应、禁用列零混入与冷启动全 `<UNK>` 回归测试。
-- [scripts/run_all.sh](scripts/run_all.sh)：一键全流程复现与纯 CPU 冒烟验证脚本（GPU/CPU 自动探测无缝适配）。
+- [src/split_and_ipcw.py](src/split_and_ipcw.py)：双 9 天防截尾验证窗（`val_clean`、`val_main`）与服务商级经验 CDF 成熟度筛选（`p_obs >= 0.96`）。
+- [src/stage_agg.py](src/stage_agg.py) / [src/features.py](src/features.py) / [src/spatial_oof.py](src/spatial_oof.py)：43 列四阶段倒挂清洗、202 维基础因果特征与按周前向滚动空间画像。
+- [src/v5_stage_aux.py](src/v5_stage_aux.py) / [src/v5_models.py](src/v5_models.py) / [src/train_opt_suite.py](src/train_opt_suite.py)：10 维四段子阶段因果先验与 V4+V5 跨代 8 家族（均值 + 11 点非交叉分位网格）训练。
+- [src/v4_blend.py](src/v4_blend.py) / [src/v4_tail_dist.py](src/v4_tail_dist.py) / [src/v4_decision.py](src/v4_decision.py) / [src/cold_start_guard.py](src/cold_start_guard.py)：服务商 L2 收缩融合、PCHIP+POT-GPD 极值右尾拼接、经验锚定 4 桶 SLSQP 凸优化、生产安全线与冷启动护盾。
+- [scripts/run_v5_s4_prod.py](scripts/run_v5_s4_prod.py) / [scripts/promote_v5_to_prod.py](scripts/promote_v5_to_prod.py)：V5-4 全量重训、融合推理、`8+1` 提交硬审计与生产晋升入口。
+- [tests/](tests/)：19 项防泄漏、零响应与校准边界回归单测；[tools/score.py](tools/score.py)：官方原样评分脚本。
 
 ## 3. 快速复现指令
 ```bash
-# 1. 全量端到端正式复现（自动探测 GPU CUDA 或多核 CPU）
-bash scripts/run_all.sh --config configs/default.yaml
+# 1. 安装锁版本依赖
+pip install -r requirements.txt
 
-# 2. 纯 CPU 冒烟复现（原始数据取样、防泄漏回归及两次独立训练）
-CUDA_VISIBLE_DEVICES="" bash scripts/run_all.sh --config configs/default.yaml --smoke
-
-# 3. V5-4 跨代 8 家族全量重训 + 8+1 硬审计（生产口径）
-python scripts/run_v5_s4_prod.py --config configs/default.yaml   # 另见 configs/exp_v5_prod.yaml
-
-# 4. 防泄漏与校准边界回归单测
+# 2. 运行 19 项防泄漏与 V5-4 校准边界回归单测
 python -m unittest discover -s tests -p "test_*.py"
 
-# 5. 12-16~21 考试周延展数据一键重跑
+# 3. V5-4 跨代 8 家族全量重训与 8+1 硬审计（自动探测 GPU CUDA 或纯 CPU）
+python scripts/run_v5_s4_prod.py --config configs/default.yaml   # 另见 configs/exp_v5_prod.yaml
+
+# 4. 生产晋升与回归验证（官方评测固定调用 tools/score.py）
+python scripts/promote_v5_to_prod.py --promote --run-tests
+
+# 5. 纯 CPU 冒烟复现 / 延展周一键重跑
+CUDA_VISIBLE_DEVICES="" bash scripts/run_all.sh --config configs/default.yaml --smoke
 bash scripts/run_all.sh --config configs/extension.yaml
 ```
 
